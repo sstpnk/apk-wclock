@@ -1,6 +1,6 @@
 # Release Checklist
 
-Target: `v0.1.9`
+Target: `v0.1.10`
 
 ## Before Publishing
 
@@ -15,19 +15,23 @@ Target: `v0.1.9`
   - Settings open by touch and TV remote/menu key.
   - Photo wall renders real images and animates at 30 FPS target.
   - Photos return after app pause/resume or screensaver stop/start with the same selected source.
+  - Neither pause/resume nor a new photo leaves dark gaps or empty white cards in the photo wall.
   - Tapping a photo wall image pauses the cycle, expands the image within the screen, and the next tap resumes the wall.
   - An expanded photo wall image returns to the normal cycle after the configured timeout, while timeout `0` waits for an explicit tap.
   - Photo frame pans oversized images before switching.
+  - Screensaver picks up a changed photo folder and weather provider on its next start.
   - Weather provider change shows `Запрос погоды` at the bottom and refreshes data.
   - Weather provider dropdown includes Yandex Weather, Visual Crossing, and Tomorrow.io with the correct key field visibility.
+  - OpenWeather forecast cards show dates, not long numbers.
   - Weather failure shows a short user-facing error for about one minute.
-  - Brightness schedule applies without Google Play Services.
+  - Brightness schedule applies without Google Play Services, in the app and in the screensaver.
+  - Refusing photo access shows a hint in settings, and granting it reloads the wall.
 - Publish signed release APK and AAB.
 - Create a Git tag only when the public release is approved.
 - Create GitHub Release only after final manual device testing.
 
 ## Versioning
 
-- Android `versionName`: `0.1.9`.
-- Android `versionCode`: `10`.
+- Android `versionName`: `0.1.10`.
+- Android `versionCode`: `11`.
 - Runtime build number is generated at build time in UTC.

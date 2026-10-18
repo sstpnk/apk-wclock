@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.10 - Photo wall flicker fixes
+
+### Fixed
+
+- Stop clearing and rescanning the photo source on every pause and resume: the wall keeps its views and bitmaps, so returning from settings or from screen-off no longer shows a dark frame while the folder is rescanned on the UI thread.
+- Start photo wall cards at a visible alpha instead of full transparency, so a new photo no longer enters as a black flash.
+- Release a retired card's bitmap one frame after the card is detached, so a legacy hardware renderer cannot draw an already emptied white card.
+- Release the photo layer when its view is detached from the window, which is now the only place photos are given back.
+- Throttle repeated decode attempts when a photo cannot be decoded instead of spawning a decode thread on every frame.
+- Restore the focused card's position, rotation and stacking order when tap-to-focus collapses, and stop the focus state from leaving the wall in a permanent transition.
+- Reload the photo wall after a photo permission grant instead of leaving it empty until the next restart.
+- Show a permission hint in the settings when photo access was refused permanently.
+- Parse OpenWeather forecast days as dates instead of printing raw epoch seconds in the forecast cards.
+- Reload photo and weather settings at every screensaver start.
+- Follow the day/evening/night brightness schedule in screensaver mode when auto-brightness is off.
+
 ## v0.1.9 - Photo wall focus timeout
 
 ### Added
