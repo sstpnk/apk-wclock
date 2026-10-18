@@ -1,14 +1,11 @@
 package com.sstpnk.wclock.host;
 
-import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
-import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -27,6 +24,7 @@ import com.sstpnk.wclock.render.RenderController;
 import com.sstpnk.wclock.settings.SettingsActivity;
 import com.sstpnk.wclock.settings.SettingsRepository;
 import com.sstpnk.wclock.util.CrashReporter;
+import com.sstpnk.wclock.util.PhotoPermissions;
 import com.sstpnk.wclock.weather.WeatherRepository;
 
 import java.util.Calendar;
@@ -206,14 +204,18 @@ public final class MainActivity extends Activity implements SensorEventListener 
     }
 
     private void requestPhotoPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < 23) {
+        if (!PhotoPermissions.isRuntimePermissionNeeded() || PhotoPermissions.isGranted(this)) {
             return;
         }
-        String permission = Build.VERSION.SDK_INT >= 33
-                ? Manifest.permission.READ_MEDIA_IMAGES
-                : Manifest.permission.READ_EXTERNAL_STORAGE;
-        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{permission}, 20);
+        requestPermissions(new String[]{PhotoPermissions.requiredPermission()}, 20);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 20 && PhotoPermissions.isGranted(this)) {
+            // The folder could not be read before, so the wall has to look at it again.
+            renderController.forceRefreshNow();
         }
     }
 }

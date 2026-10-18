@@ -30,6 +30,9 @@ import java.util.Random;
 public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRenderer {
     private static final long FRAME_CROSSFADE_MS = 1800L;
     private static final long WALL_ENTRANCE_MS = 1400L;
+    private static final float WALL_ENTRANCE_START_ALPHA = 0.35f;
+    private static final long DECODE_RETRY_COOLDOWN_MS = 1000L;
+    private static final long BITMAP_RELEASE_DELAY_MS = 100L;
 
     private final PhotoScanner scanner = new PhotoScanner();
     private final BitmapLoader loader = new BitmapLoader();
@@ -39,9 +42,11 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
     private final List<ImageView> activeViews = new ArrayList<ImageView>();
     private final List<ImageView> retiringViews = new ArrayList<ImageView>();
     private final List<Integer> activeSourceIndexes = new ArrayList<Integer>();
+    private final List<Bitmap> pendingRecycles = new ArrayList<Bitmap>();
     private final Random random = new Random();
     private String loadedPath = "";
     private String loadedUri = "";
+    private boolean catalogScanned;
     private boolean collageEnabled = true;
     private String photoDisplayMode = CollageEngine.MODE_PHOTOWALL;
     private String photoOrderMode = CollageEngine.ORDER_RANDOM;
@@ -54,6 +59,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
     private int nextPhotoIndex;
     private int nextLayoutIndex;
     private long lastAddMillis;
+    private long lastDecodeRequestMillis;
     private long currentFrameDisplayMillis;
     private FocusState focusState;
     private ValueAnimator focusAnimator;
@@ -77,7 +83,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
     public void setPhotoSource(String path, String uri) {
         String safePath = path == null ? "" : path;
         String safeUri = uri == null ? "" : uri;
-        if (safePath.equals(loadedPath) && safeUri.equals(loadedUri)) {
+        if (safePath.equals(loadedPath) && safeUri.equals(loadedUri) && catalogScanned) {
             return;
         }
         clearPhotos();
@@ -88,6 +94,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         } else if (safePath.length() > 0) {
             photos.addAll(scanner.scan(new File(safePath)));
         }
+        catalogScanned = true;
     }
 
     @Override
@@ -123,6 +130,14 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         clearPhotos();
     }
 
+    @Override
+    protected void onDetachedFromWindow() {
+        // The render loop no longer releases photos on pause, so this is where the photo
+        // layer hands its bitmaps back while the screen is being torn down.
+        clearPhotos();
+        super.onDetachedFromWindow();
+    }
+
     private void renderFrameMode() {
         if (activeViews.size() == 0) {
             requestNextBitmap(true);
@@ -149,6 +164,11 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         if (loading) {
             return;
         }
+        long now = System.currentTimeMillis();
+        if (now - lastDecodeRequestMillis < DECODE_RETRY_COOLDOWN_MS) {
+            return;
+        }
+        lastDecodeRequestMillis = now;
         loading = true;
         final int requestGeneration = generation;
         final int sourceIndex = nextPhotoIndex();
@@ -241,7 +261,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         params.topMargin = Math.round(frame.top - border);
         view.setScaleType(ImageView.ScaleType.CENTER_CROP);
         view.setRotation(layout.rotationForIndex(layoutIndex));
-        view.setAlpha(0.0f);
+        view.setAlpha(WALL_ENTRANCE_START_ALPHA);
         view.setTranslationX(layoutIndex % 2 == 0 ? -frame.width() - 20.0f : getWidth() + 20.0f);
         addView(view, params);
         activeViews.add(view);
@@ -351,20 +371,45 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
             activeSourceIndexes.remove(index);
         }
         retiringViews.remove(view);
-        Bitmap bitmap = null;
-        if (view.getDrawable() instanceof BitmapDrawable) {
-            bitmap = ((BitmapDrawable) view.getDrawable()).getBitmap();
-        }
+        Bitmap bitmap = bitmapForView(view);
         view.setImageDrawable(null);
         removeView(view);
-        recycleBitmap(bitmap);
+        scheduleBitmapRecycle(bitmap);
+    }
+
+    /**
+     * Releases a bitmap one frame later instead of immediately.
+     *
+     * The card is detached in the same message as the release, so on legacy hardware renderers
+     * the compositor can still hold the last frame that referenced the bitmap. Freeing the
+     * pixels that early draws that card's white border and padding with no image inside.
+     */
+    private void scheduleBitmapRecycle(final Bitmap bitmap) {
+        if (bitmap == null || bitmap.isRecycled()) {
+            return;
+        }
+        pendingRecycles.add(bitmap);
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                pendingRecycles.remove(bitmap);
+                recycleBitmap(bitmap);
+            }
+        }, BITMAP_RELEASE_DELAY_MS);
+    }
+
+    private void releasePendingRecycles() {
+        for (int i = 0; i < pendingRecycles.size(); i++) {
+            recycleBitmap(pendingRecycles.get(i));
+        }
+        pendingRecycles.clear();
     }
 
     private void clearPhotos() {
         generation++;
         loading = false;
-        loadedPath = "";
-        loadedUri = "";
+        catalogScanned = false;
+        releasePendingRecycles();
         handler.removeCallbacksAndMessages(null);
         cancelFocusedPhotoTimeout();
         if (focusAnimator != null) {
@@ -405,8 +450,10 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
     private ImageView findTopmostPhotoAt(float x, float y) {
         for (int i = activeViews.size() - 1; i >= 0; i--) {
             ImageView view = activeViews.get(i);
-            if (view.getAlpha() > 0.05f && x >= view.getX() && x <= view.getX() + view.getWidth()
-                    && y >= view.getY() && y <= view.getY() + view.getHeight()) {
+            float left = view.getX() - view.getTranslationX();
+            float top = view.getY() - view.getTranslationY();
+            if (view.getAlpha() > 0.05f && x >= left && x <= left + view.getWidth()
+                    && y >= top && y <= top + view.getHeight()) {
                 return view;
             }
         }
@@ -421,11 +468,17 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         cancelFocusAnimator();
         cancelFocusedPhotoTimeout();
         view.animate().cancel();
+        final int childIndex = indexOfChild(view);
         view.bringToFront();
         final FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) view.getLayoutParams();
-        final FocusState state = new FocusState(view, params.leftMargin, params.topMargin, params.width, params.height, view.getRotation());
+        final FocusState state = new FocusState(view, params.leftMargin, params.topMargin, params.width, params.height, view.getRotation(), view.getTranslationX(), view.getTranslationY(), childIndex);
         focusState = state;
-        view.setAlpha(1.0f);
+        focusTransitionRunning = true;
+        if (view.getAlpha() < 1.0f) {
+            view.animate().alpha(1.0f).setDuration(120L).start();
+        } else {
+            view.setAlpha(1.0f);
+        }
         view.setBackgroundColor(Color.TRANSPARENT);
         view.setPadding(0, 0, 0, 0);
         view.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -447,6 +500,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         focusState = null;
         cancelFocusedPhotoTimeout();
         cancelFocusAnimator();
+        focusTransitionRunning = true;
         RectF target = new RectF(state.leftMargin, state.topMargin, state.leftMargin + state.width, state.topMargin + state.height);
         animatePhotoFrame(state, target, 220L, new Runnable() {
             @Override
@@ -455,10 +509,23 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
                 int border = borderSize();
                 state.view.setPadding(border, border, border, border);
                 state.view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                state.view.setTranslationX(state.translationX);
+                state.view.setTranslationY(state.translationY);
+                restoreChildIndex(state);
                 focusTransitionRunning = false;
                 lastAddMillis = System.currentTimeMillis();
             }
         });
+    }
+
+    private void restoreChildIndex(FocusState state) {
+        if (indexOfChild(state.view) < 0) {
+            return;
+        }
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) state.view.getLayoutParams();
+        removeView(state.view);
+        int index = Math.max(0, Math.min(getChildCount(), state.childIndex));
+        addView(state.view, index, params);
     }
 
     private void animatePhotoFrame(final FocusState state, final RectF target, long duration, final Runnable endAction) {
@@ -492,6 +559,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
             @Override
             public void onAnimationCancel(Animator animation) {
                 canceled = true;
+                focusTransitionRunning = false;
             }
 
             @Override
@@ -525,6 +593,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
             focusAnimator.cancel();
             focusAnimator = null;
         }
+        focusTransitionRunning = false;
     }
 
     private void scheduleFocusedPhotoTimeout() {
@@ -584,14 +653,20 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         final int width;
         final int height;
         final float rotation;
+        final float translationX;
+        final float translationY;
+        final int childIndex;
 
-        FocusState(ImageView view, int leftMargin, int topMargin, int width, int height, float rotation) {
+        FocusState(ImageView view, int leftMargin, int topMargin, int width, int height, float rotation, float translationX, float translationY, int childIndex) {
             this.view = view;
             this.leftMargin = leftMargin;
             this.topMargin = topMargin;
             this.width = width;
             this.height = height;
             this.rotation = rotation;
+            this.translationX = translationX;
+            this.translationY = translationY;
+            this.childIndex = childIndex;
         }
     }
 }

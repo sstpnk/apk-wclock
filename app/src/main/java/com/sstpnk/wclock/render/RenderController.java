@@ -74,12 +74,18 @@ public final class RenderController {
         handler.post(frame);
     }
 
+    /**
+     * Pauses the frame loop without touching the photo layer. The wall keeps its views and
+     * bitmaps, so resuming shows the same photos immediately instead of a dark frame while
+     * the folder is scanned and the first bitmap is decoded again.
+     *
+     * The photo layer is released by its own view lifecycle (the activity or dream service
+     * detaching it), not here: this controller is rebuilt while the window stays visible, so
+     * releasing photos here would blank the wall in front of the user.
+     */
     public void stop() {
         running = false;
         handler.removeCallbacksAndMessages(null);
-        if (photoRenderer != null) {
-            photoRenderer.recycle();
-        }
     }
 
     public void dispose() {

@@ -1,9 +1,7 @@
 package com.sstpnk.wclock.settings;
 
-import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,6 +21,7 @@ import android.widget.TextView;
 
 import com.sstpnk.wclock.BuildConfig;
 import com.sstpnk.wclock.util.CrashReporter;
+import com.sstpnk.wclock.util.PhotoPermissions;
 import com.sstpnk.wclock.weather.WeatherRepository;
 
 public final class SettingsActivity extends Activity {
@@ -119,6 +118,7 @@ public final class SettingsActivity extends Activity {
             }
         });
         photoSettingsGroup.addView(folder);
+        updateFolderLabel();
 
         LinearLayout photoModes = row();
         LinearLayout photoModeColumn = column();
@@ -664,7 +664,7 @@ public final class SettingsActivity extends Activity {
         if (requestCode == 10 && resultCode == RESULT_OK && data != null) {
             settings.photoFolderPath = data.getStringExtra("path");
             settings.photoFolderUri = "";
-            folderValue.setText("Папка: " + valueOrDash(settings.photoFolderPath));
+            updateFolderLabel();
         } else if (requestCode == 11 && resultCode == RESULT_OK && data != null) {
             Uri uri = data.getData();
             if (uri != null) {
@@ -675,21 +675,38 @@ public final class SettingsActivity extends Activity {
                 }
                 settings.photoFolderUri = uri.toString();
                 settings.photoFolderPath = "";
-                folderValue.setText("Папка: " + uri.getLastPathSegment());
+                updateFolderLabel();
             }
         }
     }
 
     private void requestPhotoPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < 23) {
+        if (!PhotoPermissions.isRuntimePermissionNeeded() || PhotoPermissions.isGranted(this)) {
             return;
         }
-        String permission = Build.VERSION.SDK_INT >= 33
-                ? Manifest.permission.READ_MEDIA_IMAGES
-                : Manifest.permission.READ_EXTERNAL_STORAGE;
-        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{permission}, 21);
+        requestPermissions(new String[]{PhotoPermissions.requiredPermission()}, 21);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 21) {
+            updateFolderLabel();
         }
+    }
+
+    private void updateFolderLabel() {
+        if (folderValue == null) {
+            return;
+        }
+        String folder = settings.photoFolderUri != null && settings.photoFolderUri.length() > 0
+                ? settings.photoFolderUri
+                : settings.photoFolderPath;
+        String label = "Папка: " + valueOrDash(folder);
+        if (!PhotoPermissions.isGranted(this) && PhotoPermissions.isBlocked(this)) {
+            label = label + "\n" + PhotoPermissions.deniedHint();
+        }
+        folderValue.setText(label);
     }
 
     private int dp(int value) {

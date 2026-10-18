@@ -8,6 +8,8 @@ import android.service.dreams.DreamService;
 import android.widget.FrameLayout;
 
 import com.sstpnk.wclock.brightness.AmbientBrightnessMapper;
+import com.sstpnk.wclock.brightness.BrightnessController;
+import com.sstpnk.wclock.brightness.BrightnessSchedule;
 import com.sstpnk.wclock.render.ClockWeatherCollageView;
 import com.sstpnk.wclock.render.PhotoImageViewRenderer;
 import com.sstpnk.wclock.render.PhotoRenderer;
@@ -16,12 +18,18 @@ import com.sstpnk.wclock.settings.SettingsRepository;
 import com.sstpnk.wclock.util.CrashReporter;
 import com.sstpnk.wclock.weather.WeatherRepository;
 
+import java.util.Calendar;
+
 public final class WClockDreamService extends DreamService implements SensorEventListener {
     private RenderController renderController;
     private SettingsRepository settingsRepository;
+    private ClockWeatherCollageView clockView;
+    private PhotoRenderer photoRenderer;
+    private String renderSignature = "";
     private SensorManager sensorManager;
     private Sensor lightSensor;
     private boolean lightSensorRegistered;
+    private final BrightnessController brightnessController = new BrightnessController();
 
     @Override
     public void onAttachedToWindow() {
@@ -31,22 +39,23 @@ public final class WClockDreamService extends DreamService implements SensorEven
         setScreenBright(false);
         settingsRepository = new SettingsRepository(this);
         SettingsRepository.Settings settings = settingsRepository.load();
-        ClockWeatherCollageView view = new ClockWeatherCollageView(this);
+        clockView = new ClockWeatherCollageView(this);
         FrameLayout root = new FrameLayout(this);
         PhotoImageViewRenderer photoView = new PhotoImageViewRenderer(this);
-        PhotoRenderer photoRenderer = photoView;
+        photoRenderer = photoView;
         root.addView(photoView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        root.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(clockView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
         sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
         lightSensor = sensorManager == null ? null : sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT);
-        renderController = new RenderController(view, photoRenderer, settingsRepository, WeatherRepository.create(settings));
+        rebuildRenderController(settings);
     }
 
     @Override
     public void onDreamingStarted() {
         super.onDreamingStarted();
         registerLightSensorIfEnabled();
+        applySettings();
         if (renderController != null) {
             renderController.start();
         }
@@ -77,6 +86,61 @@ public final class WClockDreamService extends DreamService implements SensorEven
             return;
         }
         lightSensorRegistered = sensorManager.registerListener(this, lightSensor, SensorManager.SENSOR_DELAY_NORMAL);
+    }
+
+    /**
+     * The dream service is created once per session, but the user can change photo and
+     * weather settings in between two dreams. Rebuild the controller when anything it caches
+     * has changed, otherwise the screensaver keeps showing the previous source and provider.
+     */
+    private void applySettings() {
+        if (settingsRepository == null) {
+            return;
+        }
+        SettingsRepository.Settings settings = settingsRepository.load();
+        if (!renderSignature.equals(renderSignature(settings))) {
+            rebuildRenderController(settings);
+        }
+        applyBrightness(settings);
+    }
+
+    private void rebuildRenderController(SettingsRepository.Settings settings) {
+        if (renderController != null) {
+            renderController.dispose();
+        }
+        renderSignature = renderSignature(settings);
+        renderController = new RenderController(clockView, photoRenderer, settingsRepository, WeatherRepository.create(settings));
+    }
+
+    private String renderSignature(SettingsRepository.Settings settings) {
+        return settings.photoFolderPath
+                + "|" + settings.photoFolderUri
+                + "|" + settings.weatherProvider
+                + "|" + settings.weatherApiKey
+                + "|" + settings.openWeatherApiKey
+                + "|" + settings.yandexWeatherApiKey
+                + "|" + settings.visualCrossingApiKey
+                + "|" + settings.tomorrowIoApiKey
+                + "|" + settings.cityName
+                + "|" + settings.latitude
+                + "|" + settings.longitude
+                + "|" + settings.weatherRefreshMinutes;
+    }
+
+    private void applyBrightness(SettingsRepository.Settings settings) {
+        if (settings.autoBrightnessEnabled) {
+            setScreenBright(false);
+            return;
+        }
+        // Without a usable light sensor the dream follows the same day/evening/night schedule
+        // as the application instead of handing brightness control back to the system.
+        setScreenBright(true);
+        if (clockView == null) {
+            return;
+        }
+        Calendar calendar = Calendar.getInstance();
+        BrightnessSchedule schedule = new BrightnessSchedule(7, 19, 23, settings.dayBrightness, settings.eveningBrightness, settings.nightBrightness);
+        brightnessController.apply(getWindow(), schedule.brightnessForHour(calendar.get(Calendar.HOUR_OF_DAY)));
     }
 
     private void unregisterLightSensor() {

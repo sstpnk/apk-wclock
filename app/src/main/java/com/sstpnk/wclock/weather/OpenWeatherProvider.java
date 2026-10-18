@@ -3,7 +3,9 @@ package com.sstpnk.wclock.weather;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -43,7 +45,7 @@ public final class OpenWeatherProvider implements WeatherProvider {
             JSONObject weather = day.getJSONArray("weather").getJSONObject(0);
             int code = mapWeatherId(weather.optInt("id", 800));
             forecast.add(new ForecastDay(
-                    Long.toString(day.optLong("dt", 0L)),
+                    dateOnly(day.optLong("dt", 0L)),
                     code,
                     temp.optDouble("night", temp.optDouble("min", 0.0)),
                     temp.optDouble("day", temp.optDouble("max", 0.0)),
@@ -67,6 +69,10 @@ public final class OpenWeatherProvider implements WeatherProvider {
         data.humidityPercent = current.optInt("humidity", 0);
         data.pressureHpa = current.optDouble("pressure", 0.0);
         return data;
+    }
+
+    private String dateOnly(long epochSeconds) {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(epochSeconds * 1000L));
     }
 
     private int mapWeatherId(int id) {
