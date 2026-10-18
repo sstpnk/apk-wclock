@@ -1,4 +1,11 @@
 .gradle/
+.gradlehome/
+.buildkeys/
+.build/
+.build-*/
+.build-alt-dir.init.gradle
+WClock-*.apk
+WClock-*.aab
 build/
 app/build/
 local.properties

@@ -29,8 +29,8 @@ android {
         applicationId 'com.sstpnk.wclock'
         minSdk 19
         targetSdk 35
-        versionCode 10
-        versionName '0.1.9'
+        versionCode 11
+        versionName '0.1.10'
         testInstrumentationRunner 'android.test.InstrumentationTestRunner'
         buildConfigField 'String', 'BUILD_NUMBER', "\"${buildNumber}\""
     }
@@ -54,6 +54,17 @@ android {
                 keyPassword releaseSigningValue("release.keyPassword")
             }
         }
+        debug {
+            // Keep the throwaway debug key inside the checkout instead of the global
+            // ~/.android location so debug builds also work in confined environments.
+            def debugKeystore = rootProject.file(".buildkeys/debug.keystore")
+            if (debugKeystore.exists()) {
+                storeFile debugKeystore
+                storePassword "android"
+                keyAlias "androiddebugkey"
+                keyPassword "android"
+            }
+        }
     }
 
     buildTypes {
@@ -69,6 +80,14 @@ android {
 
     testOptions {
         unitTests.includeAndroidResources = true
+        unitTests.all {
+            // Robolectric keeps its SDK download lock in user.home. Point it at a directory
+            // inside the build output so unit tests also run where the real home directory
+            // is read-only, and create it because Robolectric does not.
+            def testHome = layout.buildDirectory.dir('robolectric-home').get().asFile
+            testHome.mkdirs()
+            systemProperty 'user.home', testHome.absolutePath
+        }
     }
 }
 
