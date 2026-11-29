@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.11 - Focused photo view and Yandex web weather
+
+### Added
+
+- Add a `Yandex Weather (web)` source that needs no API key: it reads the server-rendered `pogoda.yandex.ru` pages for the configured coordinates and returns current temperature, condition, humidity, pressure and a five-day forecast with per-day minimum/maximum and condition. The forecast lives on a separate page, so the provider makes two requests; if that page fails it still returns current conditions.
+- When a photo wall card is expanded, move the clock and weather panels fully below the screen on the same animation timeline. A repeat tap or the configured timeout returns them with the photo, leaving the expanded image unobstructed.
+
+### Fixed
+
+- Run `clean testDebugUnitTest` without failing: the Robolectric home directory is now recreated when the test task runs, after `clean` has deleted the build directory.
+- Allow auto-brightness to reach 0.02 at the dark end of its configured range.
+
+### Changed
+
+- Move the Android application ID from `com.sstpnk.wclock` to `tech.stpnk.wclock`. Android treats this release as a separate application from earlier versions.
+
 ## v0.1.10 - Photo wall flicker fixes
 
 ### Fixed

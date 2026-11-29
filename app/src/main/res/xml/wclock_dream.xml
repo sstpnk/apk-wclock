@@ -1,2 +1,2 @@
 <dream xmlns:android="http://schemas.android.com/apk/res/android"
-    android:settingsActivity="com.sstpnk.wclock.settings.SettingsActivity" />
+    android:settingsActivity="tech.stpnk.wclock.settings.SettingsActivity" />

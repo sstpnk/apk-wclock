@@ -1,6 +1,6 @@
 # Release Checklist
 
-Target: `v0.1.10`
+Target: `v0.1.11`
 
 ## Before Publishing
 
@@ -17,11 +17,13 @@ Target: `v0.1.10`
   - Photos return after app pause/resume or screensaver stop/start with the same selected source.
   - Neither pause/resume nor a new photo leaves dark gaps or empty white cards in the photo wall.
   - Tapping a photo wall image pauses the cycle, expands the image within the screen, and the next tap resumes the wall.
+  - While a photo is expanded, the clock and weather panels leave the screen completely and return with the photo after a tap or timeout.
   - An expanded photo wall image returns to the normal cycle after the configured timeout, while timeout `0` waits for an explicit tap.
   - Photo frame pans oversized images before switching.
   - Screensaver picks up a changed photo folder and weather provider on its next start.
   - Weather provider change shows `Запрос погоды` at the bottom and refreshes data.
   - Weather provider dropdown includes Yandex Weather, Visual Crossing, and Tomorrow.io with the correct key field visibility.
+  - Yandex Weather (web) works without an API key and shows current conditions when its forecast page is unavailable.
   - OpenWeather forecast cards show dates, not long numbers.
   - Weather failure shows a short user-facing error for about one minute.
   - Brightness schedule applies without Google Play Services, in the app and in the screensaver.
@@ -32,6 +34,6 @@ Target: `v0.1.10`
 
 ## Versioning
 
-- Android `versionName`: `0.1.10`.
-- Android `versionCode`: `11`.
+- Android `versionName`: `0.1.11`.
+- Android `versionCode`: `12`.
 - Runtime build number is generated at build time in UTC.

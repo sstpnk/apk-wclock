@@ -22,15 +22,15 @@ def releaseSigningValue = { String name ->
 }
 
 android {
-    namespace 'com.sstpnk.wclock'
+    namespace 'tech.stpnk.wclock'
     compileSdk 35
 
     defaultConfig {
-        applicationId 'com.sstpnk.wclock'
+        applicationId 'tech.stpnk.wclock'
         minSdk 19
         targetSdk 35
-        versionCode 11
-        versionName '0.1.10'
+        versionCode 12
+        versionName '0.1.11'
         testInstrumentationRunner 'android.test.InstrumentationTestRunner'
         buildConfigField 'String', 'BUILD_NUMBER', "\"${buildNumber}\""
     }
@@ -83,9 +83,12 @@ android {
         unitTests.all {
             // Robolectric keeps its SDK download lock in user.home. Point it at a directory
             // inside the build output so unit tests also run where the real home directory
-            // is read-only, and create it because Robolectric does not.
+            // is read-only, and create it because Robolectric does not. Recreate it before the
+            // test task runs as well, because `clean` deletes the build directory after
+            // configuration has already created it.
             def testHome = layout.buildDirectory.dir('robolectric-home').get().asFile
             testHome.mkdirs()
+            doFirst { testHome.mkdirs() }
             systemProperty 'user.home', testHome.absolutePath
         }
     }

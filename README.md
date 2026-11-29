@@ -10,12 +10,12 @@ WClock — Android-приложение для настольных часов, 
 
 ## Текущий релиз
 
-- Последний релиз: `v0.1.10`.
-- APK: [WClock-v0.1.10.apk](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.10/WClock-v0.1.10.apk).
-- AAB: [WClock-v0.1.10.aab](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.10/WClock-v0.1.10.aab).
+- Последний релиз: `v0.1.11`.
+- APK: [WClock-v0.1.11.apk](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.11/WClock-v0.1.11.apk).
+- AAB: [WClock-v0.1.11.aab](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.11/WClock-v0.1.11.aab).
 - Минимальная версия Android: 4.4 KitKat (`minSdk 19`).
-- `versionName`: `0.1.10`.
-- `versionCode`: `11`.
+- `versionName`: `0.1.11`.
+- `versionCode`: `12`.
 
 ## Зачем нужен WClock
 
@@ -84,6 +84,7 @@ WClock превращает старый или свободный Android-пл�
 - Open-Meteo, без API-ключа;
 - MET Norway, без API-ключа;
 - wttr.in, без API-ключа;
+- Яндекс Погода (web), без API-ключа;
 - WeatherAPI.com, нужен API-ключ;
 - OpenWeather, нужен API-ключ;
 - Яндекс Погода, нужен API-ключ;
@@ -143,6 +144,7 @@ WClock превращает старый или свободный Android-пл�
 Дополнительные источники:
 
 - `wttr.in` — fallback без API-ключа;
+- `Яндекс Погода (web)` — без ключа, читает страницы `pogoda.yandex.ru` по координатам: текущая погода и прогноз на 5 дней;
 - `WeatherAPI.com` — нужен API-ключ;
 - `OpenWeather` — нужен API-ключ;
 - `Яндекс Погода` — нужен API-ключ;
@@ -231,6 +233,7 @@ Release signing читается из локального `release-signing.prop
 
 - Интерфейс настроек функциональный, но пока без отдельного дизайн-фреймворка.
 - Качество погодных данных зависит от выбранного провайдера и доступности его API.
+- `Яндекс Погода (web)` разбирает серверный текст двух страниц `pogoda.yandex.ru` — текущую погоду и пятидневку, поэтому делает два запроса вместо одного. Если страница прогноза недоступна, провайдер вернёт только текущую погоду, а в диагностике появится `OK (no forecast)`; если Яндекс изменит разметку или покажет капчу, сработает fallback.
 - На очень старых устройствах скорость декодирования больших фотографий зависит от памяти и производительности SoC.
 - Приложение распространяется как APK/AAB через GitHub Releases, не через Google Play.
 
@@ -252,12 +255,12 @@ The app can run as a regular fullscreen clock or as an Android Daydream/screensa
 
 ## Current Release
 
-- Latest release: `v0.1.10`.
-- APK: [WClock-v0.1.10.apk](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.10/WClock-v0.1.10.apk).
-- AAB: [WClock-v0.1.10.aab](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.10/WClock-v0.1.10.aab).
+- Latest release: `v0.1.11`.
+- APK: [WClock-v0.1.11.apk](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.11/WClock-v0.1.11.apk).
+- AAB: [WClock-v0.1.11.aab](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.11/WClock-v0.1.11.aab).
 - Minimum Android version: 4.4 KitKat (`minSdk 19`).
-- `versionName`: `0.1.10`.
-- `versionCode`: `11`.
+- `versionName`: `0.1.11`.
+- `versionCode`: `12`.
 
 ## What WClock Is For
 
@@ -326,6 +329,7 @@ Supported weather providers:
 - Open-Meteo, no API key required;
 - MET Norway, no API key required;
 - wttr.in, no API key required;
+- Yandex Weather (web), no API key required;
 - WeatherAPI.com, API key required;
 - OpenWeather, API key required;
 - Yandex Weather, API key required;
@@ -385,6 +389,7 @@ Recommended providers for old devices:
 Additional providers:
 
 - `wttr.in` — no-key fallback;
+- `Yandex Weather (web)` — no key, reads the public `pogoda.yandex.ru` pages for the configured coordinates: current conditions and a five-day forecast;
 - `WeatherAPI.com` — API key required;
 - `OpenWeather` — API key required;
 - `Yandex Weather` — API key required;
@@ -473,6 +478,7 @@ Release signing is read from local `release-signing.properties` or `W_CLOCK_*` e
 
 - Settings UI is functional but does not use a dedicated design framework yet.
 - Weather quality depends on the selected provider and its API availability.
+- `Yandex Weather (web)` parses the server-rendered text of two `pogoda.yandex.ru` pages (current conditions and the five-day page), so it makes two requests instead of one. If the forecast page fails, the provider returns current conditions only and the diagnostics show `OK (no forecast)`; if Yandex changes the markup or shows a captcha, the fallback chain runs.
 - On very old devices, decoding speed for large photos depends on memory and SoC performance.
 - The app is distributed as APK/AAB through GitHub Releases, not through Google Play.
 
