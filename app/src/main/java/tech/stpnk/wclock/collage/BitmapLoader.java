@@ -20,21 +20,30 @@ public final class BitmapLoader implements BitmapDecoder {
     /**
      * Decodes a photo with a bounded oversampling factor.
      *
-     * The wall renders small cards and can use a tighter bound (3/2); the full-screen frame
-     * keeps the historical 2/1 so the photo is not upscaled on a large display.
+     * Frame mode keeps a 2/1 bound; wall thumbnails also have an area and memory bound.
      */
     public Bitmap decode(PhotoItem item, ContentResolver resolver, int maxWidth, int maxHeight, int maxScaleNumerator, int maxScaleDenominator) {
+        return decode(item, resolver, maxWidth, maxHeight, maxScaleNumerator, maxScaleDenominator, Long.MAX_VALUE);
+    }
+
+    public Bitmap decode(PhotoItem item, ContentResolver resolver, int maxWidth, int maxHeight, int maxScaleNumerator, int maxScaleDenominator, long maxBytes) {
+        DecodedPhoto photo = decodePhoto(item, resolver, maxWidth, maxHeight,
+                maxScaleNumerator, maxScaleDenominator, maxBytes / 4L, false, Long.MAX_VALUE);
+        return photo == null ? null : photo.bitmap;
+    }
+
+    public DecodedPhoto decodeWallPhoto(PhotoItem item, ContentResolver resolver, int width, int height,
+            long maxBytes, long maxWorkingBytes) {
+        long maxPixels = Math.min(maxBytes / 4L, maxWorkingBytes / 20L);
+        return decodePhoto(item, resolver, width, height, 1, 1, maxPixels, true, maxWorkingBytes);
+    }
+
+    private DecodedPhoto decodePhoto(PhotoItem item, ContentResolver resolver, int maxWidth, int maxHeight,
+            int numerator, int denominator, long maxPixels, boolean wallMode, long maxWorkingBytes) {
         if (item == null) {
             return null;
         }
-        if (item.uri != null) {
-            return decodeUri(item, resolver, maxWidth, maxHeight, maxScaleNumerator, maxScaleDenominator);
-        }
-        return decodeFile(item.file, maxWidth, maxHeight, maxScaleNumerator, maxScaleDenominator);
-    }
-
-    private Bitmap decodeFile(File file, int maxWidth, int maxHeight, int maxScaleNumerator, int maxScaleDenominator) {
-        if (file == null) {
+        if (maxPixels < 1L || (item.uri == null && item.file == null)) {
             return null;
         }
         InputStream boundsStream = null;
@@ -42,7 +51,7 @@ public final class BitmapLoader implements BitmapDecoder {
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
-            boundsStream = new FileInputStream(file);
+            boundsStream = open(item, resolver);
             BitmapFactory.decodeStream(boundsStream, null, bounds);
             closeQuietly(boundsStream);
             boundsStream = null;
@@ -50,11 +59,47 @@ public final class BitmapLoader implements BitmapDecoder {
                 return null;
             }
             BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight, maxScaleNumerator, maxScaleDenominator);
+            int targetWidth = 0;
+            int targetHeight = 0;
+            if (wallMode) {
+                double scale = Math.min(1.0, CollageLayout.photoScale(maxWidth, maxHeight, bounds.outWidth, bounds.outHeight) * 1.05);
+                scale = Math.min(scale, Math.sqrt(maxPixels / ((double) bounds.outWidth * bounds.outHeight)));
+                targetWidth = Math.max(1, (int) (bounds.outWidth * scale));
+                targetHeight = Math.max(1, (int) (bounds.outHeight * scale));
+                if ((long) targetWidth * targetHeight > maxPixels) {
+                    if (targetWidth >= targetHeight) {
+                        targetWidth = (int) Math.max(1L, maxPixels / targetHeight);
+                    } else {
+                        targetHeight = (int) Math.max(1L, maxPixels / targetWidth);
+                    }
+                }
+                long decodePixels = Math.max(1L, maxWorkingBytes / 4L - 2L * targetWidth * targetHeight);
+                options.inSampleSize = wallSampleSize(bounds.outWidth, bounds.outHeight, targetWidth, targetHeight, decodePixels);
+            } else {
+                options.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight, numerator, denominator, maxPixels);
+            }
             options.inPreferredConfig = Bitmap.Config.RGB_565;
-            bitmapStream = new FileInputStream(file);
+            options.inScaled = false;
+            bitmapStream = open(item, resolver);
             Bitmap bitmap = BitmapFactory.decodeStream(bitmapStream, null, options);
-            return rotateForOrientation(bitmap, readFileOrientation(file));
+            if (wallMode && bitmap != null) {
+                float scale = Math.min(1.0f, Math.min(targetWidth / (float) bitmap.getWidth(), targetHeight / (float) bitmap.getHeight()));
+                int scaledWidth = Math.min(targetWidth, Math.max(1, Math.round(bitmap.getWidth() * scale)));
+                int scaledHeight = Math.min(targetHeight, Math.max(1, Math.round(bitmap.getHeight() * scale)));
+                Bitmap scaled = Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true);
+                if (scaled != bitmap) {
+                    bitmap.recycle();
+                    bitmap = scaled;
+                }
+            }
+            int orientation = item.uri == null ? readFileOrientation(item.file) : readUriOrientation(item, resolver);
+            bitmap = rotateForOrientation(bitmap, orientation);
+            if (bitmap == null) {
+                return null;
+            }
+            boolean rotated = orientation == ExifInterface.ORIENTATION_ROTATE_90 || orientation == ExifInterface.ORIENTATION_ROTATE_270;
+            return new DecodedPhoto(bitmap, rotated ? bounds.outHeight : bounds.outWidth,
+                    rotated ? bounds.outWidth : bounds.outHeight);
         } catch (Exception e) {
             return null;
         } finally {
@@ -63,31 +108,8 @@ public final class BitmapLoader implements BitmapDecoder {
         }
     }
 
-    private Bitmap decodeUri(PhotoItem item, ContentResolver resolver, int maxWidth, int maxHeight, int maxScaleNumerator, int maxScaleDenominator) {
-        InputStream boundsStream = null;
-        InputStream bitmapStream = null;
-        try {
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            boundsStream = resolver.openInputStream(item.uri);
-            BitmapFactory.decodeStream(boundsStream, null, bounds);
-            closeQuietly(boundsStream);
-            boundsStream = null;
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                return null;
-            }
-            BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight, maxScaleNumerator, maxScaleDenominator);
-            options.inPreferredConfig = Bitmap.Config.RGB_565;
-            bitmapStream = resolver.openInputStream(item.uri);
-            Bitmap bitmap = BitmapFactory.decodeStream(bitmapStream, null, options);
-            return rotateForOrientation(bitmap, readUriOrientation(item, resolver));
-        } catch (Exception e) {
-            return null;
-        } finally {
-            closeQuietly(boundsStream);
-            closeQuietly(bitmapStream);
-        }
+    private InputStream open(PhotoItem item, ContentResolver resolver) throws java.io.IOException {
+        return item.uri == null ? new FileInputStream(item.file) : resolver.openInputStream(item.uri);
     }
 
     private void closeQuietly(InputStream stream) {
@@ -148,17 +170,54 @@ public final class BitmapLoader implements BitmapDecoder {
         return sampleSize(sourceWidth, sourceHeight, maxWidth, maxHeight, 2, 1);
     }
 
-    int sampleSize(int sourceWidth, int sourceHeight, int maxWidth, int maxHeight, int maxScaleNumerator, int maxScaleDenominator) {
+    private int wallSampleSize(int sourceWidth, int sourceHeight, int targetWidth, int targetHeight, long maxDecodePixels) {
         int sample = 1;
-        // Keep at most maxScale times the requested size for quality. The wall uses 3/2:
-        // a 3264x2448 photo then decodes to 816x612 (sample 4) instead of 1632x1224 (sample 2),
-        // which costs a quarter of the texture memory and no longer makes legacy GPUs evict
-        // photo textures. Frame mode keeps 2/1 so a full-screen photo is not upscaled.
-        int maxDecodedWidth = maxWidth * maxScaleNumerator / maxScaleDenominator;
-        int maxDecodedHeight = maxHeight * maxScaleNumerator / maxScaleDenominator;
-        while ((sourceWidth / sample) > maxDecodedWidth || (sourceHeight / sample) > maxDecodedHeight) {
+        // Decode above the display size, then filter down exactly. Rounding the sample
+        // upward first can leave only half the pixels needed in each dimension.
+        while (sample < (1 << 30)) {
+            long next = sample * 2L;
+            if (sourceWidth / next < targetWidth || sourceHeight / next < targetHeight) {
+                break;
+            }
+            sample *= 2;
+        }
+        while (sample < (1 << 30)
+                && ((sourceWidth + (long) sample - 1L) / sample)
+                * ((sourceHeight + (long) sample - 1L) / sample) > maxDecodePixels) {
             sample *= 2;
         }
         return sample;
+    }
+
+    int sampleSize(int sourceWidth, int sourceHeight, int maxWidth, int maxHeight, int maxScaleNumerator, int maxScaleDenominator) {
+        return sampleSize(sourceWidth, sourceHeight, maxWidth, maxHeight, maxScaleNumerator, maxScaleDenominator, Long.MAX_VALUE);
+    }
+
+    int sampleSize(int sourceWidth, int sourceHeight, int maxWidth, int maxHeight, int maxScaleNumerator, int maxScaleDenominator, long maxPixels) {
+        int sample = 1;
+        // Use ceiling dimensions so odd-sized images cannot round past the byte bound.
+        long maxDecodedWidth = Math.max(1L, (long) maxWidth * maxScaleNumerator / maxScaleDenominator);
+        long maxDecodedHeight = Math.max(1L, (long) maxHeight * maxScaleNumerator / maxScaleDenominator);
+        while (true) {
+            long decodedWidth = (sourceWidth + (long) sample - 1L) / sample;
+            long decodedHeight = (sourceHeight + (long) sample - 1L) / sample;
+            if ((decodedWidth <= maxDecodedWidth && decodedHeight <= maxDecodedHeight
+                    && decodedWidth * decodedHeight <= Math.max(1L, maxPixels)) || sample == (1 << 30)) {
+                return sample;
+            }
+            sample *= 2;
+        }
+    }
+
+    public static final class DecodedPhoto {
+        public final Bitmap bitmap;
+        public final int sourceWidth;
+        public final int sourceHeight;
+
+        DecodedPhoto(Bitmap bitmap, int sourceWidth, int sourceHeight) {
+            this.bitmap = bitmap;
+            this.sourceWidth = sourceWidth;
+            this.sourceHeight = sourceHeight;
+        }
     }
 }

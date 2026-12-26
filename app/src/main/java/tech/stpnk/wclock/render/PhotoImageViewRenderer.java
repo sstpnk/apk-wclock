@@ -10,13 +10,18 @@ import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Debug;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
+import tech.stpnk.wclock.BuildConfig;
 import tech.stpnk.wclock.collage.BitmapLoader;
 import tech.stpnk.wclock.collage.CollageEngine;
 import tech.stpnk.wclock.collage.CollageLayout;
@@ -27,12 +32,15 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 
 public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRenderer {
     private static final long FRAME_CROSSFADE_MS = 1800L;
     private static final long WALL_ENTRANCE_MS = 1400L;
     private static final long DECODE_RETRY_COOLDOWN_MS = 1000L;
-    private static final long BITMAP_RELEASE_DELAY_MS = 250L;
+    private static final long MIB = 1024L * 1024L;
 
     private final PhotoScanner scanner = new PhotoScanner();
     private final BitmapLoader loader = new BitmapLoader();
@@ -42,12 +50,16 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
     private final List<ImageView> activeViews = new ArrayList<ImageView>();
     private final List<ImageView> retiringViews = new ArrayList<ImageView>();
     private final List<Integer> activeSourceIndexes = new ArrayList<Integer>();
-    private final List<Bitmap> pendingRecycles = new ArrayList<Bitmap>();
+    private final long photoMemoryBudgetBytes;
     private final Random random = new Random();
+    private ExecutorService decodeExecutor;
+    private ImageView spareWallView;
+    private long createdCards;
+    private long reusedCards;
+    private long lastMemoryLogMillis = -60000L;
     private String loadedPath = "";
     private String loadedUri = "";
     private boolean catalogScanned;
-    private boolean legacyRenderer = Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP;
     private boolean collageEnabled = true;
     private String photoDisplayMode = CollageEngine.MODE_PHOTOWALL;
     private String photoOrderMode = CollageEngine.ORDER_RANDOM;
@@ -76,9 +88,18 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
     };
 
     public PhotoImageViewRenderer(Context context) {
+        this(context, Math.max(2L * MIB, Math.min(Runtime.getRuntime().maxMemory() / 3L,
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP ? 16L * MIB : 32L * MIB)), BuildConfig.SOFTWARE_PHOTOS);
+    }
+
+    PhotoImageViewRenderer(Context context, long photoMemoryBudgetBytes, boolean softwarePhotos) {
         super(context);
+        this.photoMemoryBudgetBytes = photoMemoryBudgetBytes;
         setBackgroundColor(Color.rgb(12, 14, 16));
         setClipChildren(false);
+        if (softwarePhotos) {
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        }
     }
 
     public void setFocusTransitionListener(FocusTransitionListener listener) {
@@ -106,6 +127,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
 
     @Override
     public void setDisplaySettings(boolean collageEnabled, String photoDisplayMode, String photoOrderMode, int maxVisiblePhotos, int photoChangeSeconds, int focusedPhotoTimeoutSeconds, int framePanSpeedPxPerSecond) {
+        int previousMaxVisiblePhotos = this.maxVisiblePhotos;
         int safeFocusedPhotoTimeoutSeconds = Math.max(0, Math.min(3600, focusedPhotoTimeoutSeconds));
         boolean focusedPhotoTimeoutChanged = this.focusedPhotoTimeoutSeconds != safeFocusedPhotoTimeoutSeconds;
         this.collageEnabled = collageEnabled;
@@ -117,6 +139,9 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         this.framePanSpeedPxPerSecond = Math.max(4, Math.min(48, framePanSpeedPxPerSecond));
         if (focusState != null && focusedPhotoTimeoutChanged) {
             scheduleFocusedPhotoTimeout();
+        }
+        if (this.maxVisiblePhotos < previousMaxVisiblePhotos && CollageEngine.MODE_PHOTOWALL.equals(this.photoDisplayMode)) {
+            retireExcessPhotos();
         }
     }
 
@@ -135,6 +160,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
     @Override
     public void recycle() {
         clearPhotos();
+        stopDecodeExecutor();
     }
 
     @Override
@@ -142,7 +168,29 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         // The render loop no longer releases photos on pause, so this is where the photo
         // layer hands its bitmaps back while the screen is being torn down.
         clearPhotos();
+        stopDecodeExecutor();
         super.onDetachedFromWindow();
+    }
+
+    private void executeDecode(Runnable task) {
+        if (decodeExecutor == null) {
+            decodeExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable runnable) {
+                    Thread thread = new Thread(runnable, "wclock-photo-decode");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+        }
+        decodeExecutor.execute(task);
+    }
+
+    private void stopDecodeExecutor() {
+        if (decodeExecutor != null) {
+            decodeExecutor.shutdownNow();
+            decodeExecutor = null;
+        }
     }
 
     private void renderFrameMode() {
@@ -151,19 +199,21 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
             return;
         }
         long displayMillis = Math.max(Math.max(1, photoChangeSeconds) * 1000L, currentFrameDisplayMillis);
-        if (System.currentTimeMillis() - lastAddMillis >= displayMillis && activeViews.size() == 1) {
+        if (SystemClock.uptimeMillis() - lastAddMillis >= displayMillis && activeViews.size() == 1) {
             requestNextBitmap(true);
         }
     }
 
     private void renderPhotoWall() {
-        long now = System.currentTimeMillis();
+        // Include the incoming card and wait for the outgoing animation to finish before
+        // allocating another texture, even when the change interval is shorter than it.
+        if (activeViews.size() > maxVisiblePhotos || !retiringViews.isEmpty()) {
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
         if (lastAddMillis != 0 && now - lastAddMillis < Math.max(1, photoChangeSeconds) * 1000L) {
             return;
         }
-        // Do not retire the oldest card here: the replacement bitmap is still being decoded.
-        // showWallBitmap() retires it only when the new card is actually ready, so a slow or
-        // failed decode can no longer leave a hole in the wall.
         requestNextBitmap(false);
     }
 
@@ -171,8 +221,15 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         if (loading) {
             return;
         }
-        long now = System.currentTimeMillis();
-        if (now - lastDecodeRequestMillis < DECODE_RETRY_COOLDOWN_MS) {
+        long now = SystemClock.uptimeMillis();
+        if (lastDecodeRequestMillis != 0L && now - lastDecodeRequestMillis < DECODE_RETRY_COOLDOWN_MS) {
+            return;
+        }
+        final long remainingBytes = photoMemoryBudgetBytes - attachedPhotoBytes();
+        // Wall decoding also reserves its temporary sampled, scaled and rotated pixels.
+        final long decodeBytes = frameMode ? remainingBytes / 2L
+                : Math.min(remainingBytes / 5L, photoMemoryBudgetBytes / (maxVisiblePhotos + 2L));
+        if (decodeBytes < 4L) {
             return;
         }
         lastDecodeRequestMillis = now;
@@ -186,12 +243,19 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         final int layoutIndex = nextLayoutIndex++;
         final int maxWidth = Math.max(320, Math.min(getWidth(), 960));
         final int maxHeight = Math.max(320, Math.min(getHeight(), 720));
-        Thread thread = new Thread(new Runnable() {
+        final int width = getWidth();
+        final int height = getHeight();
+        executeDecode(new Runnable() {
             @Override
             public void run() {
+                final BitmapLoader.DecodedPhoto photo = frameMode ? null
+                        : loader.decodeWallPhoto(item, getContext().getContentResolver(), width, height, decodeBytes, remainingBytes);
                 final Bitmap bitmap = frameMode
-                        ? loader.decode(item, getContext().getContentResolver(), maxWidth, maxHeight, 2, 1)
-                        : loader.decode(item, getContext().getContentResolver(), maxWidth, maxHeight, 3, 2);
+                        ? loader.decode(item, getContext().getContentResolver(), maxWidth, maxHeight, 2, 1, decodeBytes)
+                        : photo == null ? null : photo.bitmap;
+                if (bitmap != null) {
+                    bitmap.prepareToDraw();
+                }
                 handler.post(new Runnable() {
                     @Override
                     public void run() {
@@ -201,19 +265,30 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
                         }
                         loading = false;
                         if (bitmap == null) {
+                            if (focusState != null) {
+                                requestFocusedBitmap(focusState);
+                            }
+                            return;
+                        }
+                        if (focusState != null || focusTransitionRunning
+                                || frameMode != CollageEngine.MODE_FRAME.equals(photoDisplayMode)
+                                || !collageEnabled || attachedPhotoBytes() + bitmapBytes(bitmap) > photoMemoryBudgetBytes) {
+                            recycleBitmap(bitmap);
+                            if (focusState != null) {
+                                requestFocusedBitmap(focusState);
+                            }
                             return;
                         }
                         if (frameMode) {
                             showFrameBitmap(bitmap, sourceIndex);
                         } else {
-                            showWallBitmap(bitmap, layoutIndex, sourceIndex);
+                            RectF frame = layout.frameForIndex(layoutIndex, width, height, photo.sourceWidth, photo.sourceHeight);
+                            showWallBitmap(bitmap, frame, layoutIndex, sourceIndex);
                         }
                     }
                 });
             }
-        }, "wclock-imageview-decode");
-        thread.setDaemon(true);
-        thread.start();
+        });
     }
 
     private void showFrameBitmap(Bitmap bitmap, int sourceIndex) {
@@ -234,11 +309,11 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
             old.animate().alpha(0.0f).setDuration(FRAME_CROSSFADE_MS).withEndAction(new Runnable() {
                 @Override
                 public void run() {
-                    removeViewAndRecycle(old);
+                    removePhotoView(old);
                 }
             }).start();
         }
-        lastAddMillis = System.currentTimeMillis();
+        lastAddMillis = SystemClock.uptimeMillis();
     }
 
     private void animateFramePan(ImageView view, Bitmap bitmap, long duration) {
@@ -262,13 +337,12 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
     }
 
     private void showWallBitmap(Bitmap bitmap, int layoutIndex, int sourceIndex) {
-        // The replacement is decoded and ready at this point, so only now is it safe to retire
-        // an old card. Retiring before the decode used to open a wall-sized hole on slow devices.
-        while (activeViews.size() >= maxVisiblePhotos) {
-            fadeOutOldestView();
-        }
-        ImageView view = imageView(bitmap, true);
         RectF frame = layout.frameForIndex(layoutIndex, getWidth(), getHeight(), bitmap.getWidth(), bitmap.getHeight());
+        showWallBitmap(bitmap, frame, layoutIndex, sourceIndex);
+    }
+
+    private void showWallBitmap(Bitmap bitmap, RectF frame, int layoutIndex, int sourceIndex) {
+        ImageView view = imageView(bitmap, true);
         int border = borderSize();
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(Math.max(1, Math.round(frame.width() + border * 2.0f)), Math.max(1, Math.round(frame.height() + border * 2.0f)));
         params.leftMargin = Math.round(frame.left - border);
@@ -277,11 +351,33 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         view.setRotation(layout.rotationForIndex(layoutIndex));
         view.setAlpha(1.0f);
         view.setTranslationX(layoutIndex % 2 == 0 ? -frame.width() - 20.0f : getWidth() + 20.0f);
-        addView(view, params);
+        if (view.getParent() == null) {
+            addView(view, params);
+        } else {
+            view.setLayoutParams(params);
+            view.bringToFront();
+        }
         activeViews.add(view);
         activeSourceIndexes.add(Integer.valueOf(sourceIndex));
-        view.animate().translationX(0.0f).setDuration(WALL_ENTRANCE_MS).setInterpolator(new DecelerateInterpolator()).start();
-        lastAddMillis = System.currentTimeMillis();
+        view.animate().translationX(0.0f).setDuration(WALL_ENTRANCE_MS).setInterpolator(new DecelerateInterpolator()).withEndAction(new Runnable() {
+            @Override
+            public void run() {
+                if (!activeViews.isEmpty() && activeViews.get(activeViews.size() - 1) == view) {
+                    retireExcessPhotos();
+                }
+            }
+        }).start();
+        lastAddMillis = SystemClock.uptimeMillis();
+        logPhotoMemory();
+    }
+
+    private void retireExcessPhotos() {
+        if (focusState != null || focusTransitionRunning) {
+            return;
+        }
+        while (activeViews.size() > maxVisiblePhotos) {
+            fadeOutOldestView();
+        }
     }
 
     public boolean handlePhotoWallTap(float x, float y) {
@@ -304,13 +400,26 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
     }
 
     private ImageView imageView(Bitmap bitmap, boolean bordered) {
-        ImageView view = new ImageView(getContext());
+        ImageView view;
+        if (bordered && spareWallView != null) {
+            view = spareWallView;
+            spareWallView = null;
+            reusedCards++;
+        } else {
+            view = new ImageView(getContext());
+            createdCards++;
+        }
+        view.animate().cancel();
+        view.animate().withEndAction(null);
+        view.setTranslationX(0.0f);
+        view.setTranslationY(0.0f);
         if (bordered) {
             int border = borderSize();
             view.setBackgroundColor(0xFFF4F1EA);
             view.setPadding(border, border, border, border);
         }
         view.setImageBitmap(bitmap);
+        view.setVisibility(View.VISIBLE);
         return view;
     }
 
@@ -346,7 +455,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         if (activeViews.size() == 0) {
             return;
         }
-        removeViewAndRecycle(activeViews.get(0));
+        removePhotoView(activeViews.get(0));
     }
 
     private void fadeOutOldestView() {
@@ -371,13 +480,18 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         old.animate().translationX(exitX).setDuration(WALL_ENTRANCE_MS).withEndAction(new Runnable() {
             @Override
             public void run() {
-                removeViewAndRecycle(old);
+                removePhotoView(old);
             }
         }).start();
     }
 
-    private void removeViewAndRecycle(ImageView view) {
+    private void removePhotoView(ImageView view) {
+        removePhotoView(view, true);
+    }
+
+    private void removePhotoView(ImageView view, boolean keepForReuse) {
         view.animate().cancel();
+        view.animate().withEndAction(null);
         boolean removingFocusedView = focusState != null && focusState.view == view;
         if (removingFocusedView) {
             cancelFocusAnimator();
@@ -392,52 +506,65 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
             activeSourceIndexes.remove(index);
         }
         retiringViews.remove(view);
-        Bitmap bitmap = bitmapForView(view);
-        view.setImageDrawable(null);
-        removeView(view);
-        scheduleBitmapRecycle(bitmap);
+        if (keepForReuse && CollageEngine.MODE_PHOTOWALL.equals(photoDisplayMode)
+                && spareWallView == null && view.getParent() == this) {
+            // Keep one hidden slot attached so steady-state replacements reuse the view
+            // and its rendering node. Never reuse or recycle pixels still held by HWUI.
+            view.setVisibility(View.INVISIBLE);
+            view.setImageDrawable(null);
+            spareWallView = view;
+        } else {
+            removeView(view);
+            view.setImageDrawable(null);
+        }
+        logPhotoMemory();
     }
 
-    /**
-     * Releases a detached card's bitmap after a short grace period.
-     *
-     * The card is detached in the same message as the release, so on hardware renderers the
-     * compositor can still hold the last frame that referenced the bitmap. Freeing those
-     * pixels too early draws the card's white border and padding with no image inside.
-     *
-     * On KitKat the display list can keep the bitmap alive past the detach, and there is no
-     * reliable point at which recycle() is safe. Those bitmaps are left to the garbage
-     * collector instead: a delayed recycle only made the white-card race less frequent.
-     */
-    private void scheduleBitmapRecycle(final Bitmap bitmap) {
-        if (bitmap == null || bitmap.isRecycled()) {
-            return;
-        }
-        if (legacyRenderer) {
-            return;
-        }
-        pendingRecycles.add(bitmap);
-        handler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                pendingRecycles.remove(bitmap);
-                recycleBitmap(bitmap);
+    private static long bitmapBytes(Bitmap bitmap) {
+        return Math.max(bitmap.getAllocationByteCount(), (long) bitmap.getWidth() * bitmap.getHeight() * 4L);
+    }
+
+    private long attachedPhotoBytes() {
+        long bytes = 0L;
+        for (int i = 0; i < getChildCount(); i++) {
+            Bitmap bitmap = bitmapForView((ImageView) getChildAt(i));
+            if (bitmap != null) {
+                bytes += bitmapBytes(bitmap);
             }
-        }, BITMAP_RELEASE_DELAY_MS);
+        }
+        if (focusState != null && bitmapForView(focusState.view) != focusState.thumbnail) {
+            bytes += bitmapBytes(focusState.thumbnail);
+        }
+        return bytes;
     }
 
-    private void releasePendingRecycles() {
-        for (int i = 0; i < pendingRecycles.size(); i++) {
-            recycleBitmap(pendingRecycles.get(i));
+    private void logPhotoMemory() {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastMemoryLogMillis >= 60000L) {
+            lastMemoryLogMillis = now;
+            Runtime runtime = Runtime.getRuntime();
+            int largestEdge = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                Bitmap bitmap = bitmapForView((ImageView) getChildAt(i));
+                if (bitmap != null) {
+                    largestEdge = Math.max(largestEdge, Math.max(bitmap.getWidth(), bitmap.getHeight()));
+                }
+            }
+            Log.i("WClockPhotos", "active=" + activeViews.size() + " retiring=" + retiringViews.size()
+                    + " slots=" + getChildCount() + " created=" + createdCards + " reused=" + reusedCards
+                    + " estimatedBytes=" + attachedPhotoBytes() + " budget=" + photoMemoryBudgetBytes
+                    + " largestEdge=" + largestEdge + " focused=" + (focusState != null)
+                    + " javaBytes=" + (runtime.totalMemory() - runtime.freeMemory())
+                    + " nativeBytes=" + Debug.getNativeHeapAllocatedSize()
+                    + " hardware=" + isHardwareAccelerated()
+                    + " software=" + (getLayerType() == View.LAYER_TYPE_SOFTWARE));
         }
-        pendingRecycles.clear();
     }
 
     private void clearPhotos() {
         generation++;
         loading = false;
         catalogScanned = false;
-        releasePendingRecycles();
         handler.removeCallbacksAndMessages(null);
         cancelFocusedPhotoTimeout();
         if (focusAnimator != null) {
@@ -448,10 +575,15 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         focusTransitionRunning = false;
         dispatchFocusProgress(0.0f);
         for (int i = activeViews.size() - 1; i >= 0; i--) {
-            removeViewAndRecycle(activeViews.get(i));
+            removePhotoView(activeViews.get(i), false);
         }
         for (int i = retiringViews.size() - 1; i >= 0; i--) {
-            removeViewAndRecycle(retiringViews.get(i));
+            removePhotoView(retiringViews.get(i), false);
+        }
+        if (spareWallView != null) {
+            removeView(spareWallView);
+            spareWallView.setImageDrawable(null);
+            spareWallView = null;
         }
         activeViews.clear();
         retiringViews.clear();
@@ -460,6 +592,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         nextPhotoIndex = 0;
         nextLayoutIndex = 0;
         lastAddMillis = 0L;
+        lastDecodeRequestMillis = 0L;
         currentFrameDisplayMillis = 0L;
     }
 
@@ -500,7 +633,10 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         final int childIndex = indexOfChild(view);
         view.bringToFront();
         final FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) view.getLayoutParams();
-        final FocusState state = new FocusState(view, params.leftMargin, params.topMargin, params.width, params.height, view.getRotation(), view.getTranslationX(), view.getTranslationY(), childIndex);
+        int activeIndex = activeViews.indexOf(view);
+        int sourceIndex = activeIndex < 0 ? -1 : activeSourceIndexes.get(activeIndex).intValue();
+        PhotoItem item = sourceIndex >= 0 && sourceIndex < photos.size() ? photos.get(sourceIndex) : null;
+        final FocusState state = new FocusState(view, params.leftMargin, params.topMargin, params.width, params.height, view.getRotation(), view.getTranslationX(), view.getTranslationY(), childIndex, bitmap, item);
         focusState = state;
         focusTransitionRunning = true;
         dispatchFocusProgress(0.0f);
@@ -518,6 +654,50 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
             public void run() {
                 focusTransitionRunning = false;
                 scheduleFocusedPhotoTimeout();
+                requestFocusedBitmap(state);
+            }
+        });
+    }
+
+    private void requestFocusedBitmap(final FocusState state) {
+        if (loading || focusState != state || state.item == null || bitmapForView(state.view) != state.thumbnail) {
+            return;
+        }
+        final long decodeBytes = (photoMemoryBudgetBytes - attachedPhotoBytes()) / 2L;
+        if (decodeBytes <= bitmapBytes(state.thumbnail)) {
+            return;
+        }
+        loading = true;
+        final int requestGeneration = generation;
+        final int width = Math.max(1, getWidth());
+        final int height = Math.max(1, getHeight());
+        executeDecode(new Runnable() {
+            @Override
+            public void run() {
+                final Bitmap bitmap = loader.decode(state.item, getContext().getContentResolver(), width, height, 1, 1, decodeBytes);
+                if (bitmap != null) {
+                    bitmap.prepareToDraw();
+                }
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (requestGeneration != generation) {
+                            recycleBitmap(bitmap);
+                            return;
+                        }
+                        loading = false;
+                        if (bitmap == null) {
+                            return;
+                        }
+                        if (focusState != state || bitmapBytes(bitmap) <= bitmapBytes(state.thumbnail)
+                                || attachedPhotoBytes() + bitmapBytes(bitmap) > photoMemoryBudgetBytes) {
+                            recycleBitmap(bitmap);
+                            return;
+                        }
+                        state.view.setImageBitmap(bitmap);
+                        logPhotoMemory();
+                    }
+                });
             }
         });
     }
@@ -536,6 +716,7 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         animatePhotoFrame(state, target, 220L, new Runnable() {
             @Override
             public void run() {
+                state.view.setImageBitmap(state.thumbnail);
                 state.view.setBackgroundColor(0xFFF4F1EA);
                 int border = borderSize();
                 state.view.setPadding(border, border, border, border);
@@ -544,7 +725,8 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
                 state.view.setTranslationY(state.translationY);
                 restoreChildIndex(state);
                 focusTransitionRunning = false;
-                lastAddMillis = System.currentTimeMillis();
+                lastAddMillis = SystemClock.uptimeMillis();
+                retireExcessPhotos();
             }
         });
     }
@@ -669,8 +851,8 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         lastAddMillis = 0L;
     }
 
-    void setLegacyRendererForTest(boolean legacyRenderer) {
-        this.legacyRenderer = legacyRenderer;
+    long attachedPhotoBytesForTest() {
+        return attachedPhotoBytes();
     }
 
     int activePhotoCountForTest() {
@@ -707,8 +889,10 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
         final float translationX;
         final float translationY;
         final int childIndex;
+        final Bitmap thumbnail;
+        final PhotoItem item;
 
-        FocusState(ImageView view, int leftMargin, int topMargin, int width, int height, float rotation, float translationX, float translationY, int childIndex) {
+        FocusState(ImageView view, int leftMargin, int topMargin, int width, int height, float rotation, float translationX, float translationY, int childIndex, Bitmap thumbnail, PhotoItem item) {
             this.view = view;
             this.leftMargin = leftMargin;
             this.topMargin = topMargin;
@@ -718,6 +902,8 @@ public final class PhotoImageViewRenderer extends FrameLayout implements PhotoRe
             this.translationX = translationX;
             this.translationY = translationY;
             this.childIndex = childIndex;
+            this.thumbnail = thumbnail;
+            this.item = item;
         }
     }
 }

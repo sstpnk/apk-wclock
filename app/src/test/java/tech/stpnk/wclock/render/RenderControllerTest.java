@@ -1,5 +1,7 @@
 package tech.stpnk.wclock.render;
 
+import android.app.Activity;
+import android.os.Looper;
 import androidx.test.core.app.ApplicationProvider;
 
 import tech.stpnk.wclock.settings.SettingsRepository;
@@ -9,15 +11,59 @@ import tech.stpnk.wclock.weather.WeatherData;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Robolectric;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowChoreographer;
 
 import java.util.Collections;
+import java.time.Duration;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class RenderControllerTest {
+    @Test
+    public void rapidPauseResumeKeepsOnlyOneFrameLoop() {
+        ShadowChoreographer.setPaused(true);
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16L));
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            ClockWeatherCollageView view = new ClockWeatherCollageView(activity.get());
+            activity.get().setContentView(view);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16L));
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16L));
+            assertTrue(view.isAttachedToWindow());
+            SettingsRepository.Settings settings = SettingsRepository.Settings.defaults();
+            settings.weatherRefreshMinutes = Integer.MAX_VALUE;
+            RecordingPhotoRenderer photos = new RecordingPhotoRenderer();
+            RenderController controller = new RenderController(view, photos, new CountingSettingsSource(settings), null);
+            try {
+                controller.start();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                for (int i = 0; i < 10; i++) {
+                    controller.stop();
+                    controller.start();
+                    Shadows.shadowOf(Looper.getMainLooper()).idle();
+                }
+                int before = photos.frames;
+
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16L));
+
+                assertEquals("Only one callback may render at each vsync after repeated resume",
+                        1, photos.frames - before);
+                controller.stop();
+                before = photos.frames;
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32L));
+                assertEquals("Paused controller must not render", before, photos.frames);
+            } finally {
+                controller.dispose();
+            }
+        }
+    }
+
     @Test
     public void frameDelayTargetsAtLeastThirtyFramesPerSecond() {
         assertEquals(33L, RenderController.FRAME_DELAY_MS);
@@ -118,6 +164,7 @@ public class RenderControllerTest {
         String mode;
         String order;
         int focusTimeout;
+        int frames;
 
         @Override
         public void setPhotoSource(String path, String uri) {
@@ -133,6 +180,7 @@ public class RenderControllerTest {
 
         @Override
         public void renderFrame() {
+            frames++;
         }
 
         @Override

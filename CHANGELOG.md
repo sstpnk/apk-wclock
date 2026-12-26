@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.1.12 - Photo-wall rendering and bitmap lifetime
+
+### Changed
+
+- Size wall thumbnails to the actual card geometry with a small filtering margin; decode above that size and filter down rather than rounding down to a visibly undersized bitmap. Keep the higher-resolution decode for expanded photos.
+- Account separately for the final thumbnail and temporary decode/scale/rotation buffers. Bound the total photo estimate to one third of the Java heap, capped at 16 MiB on Android 4.4 and 32 MiB on newer versions.
+- Reuse one hidden, attached photo-card slot between replacements instead of continuously creating and detaching views. Clear its drawable while hidden and leave displayed bitmap lifetime to Android.
+- Decode wall and expanded photos on one worker per renderer, stopped when the renderer is released.
+- Log bounded photo counts, estimated bitmap bytes and process heap usage once per minute in ordinary builds, without photo paths or names. These estimates do not measure GPU allocations.
+- Keep version `0.1.12`, versionCode `13` and build number `612260944`; build numbers no longer change automatically with the build time.
+
+### Fixed
+
+- Remove the View's scheduled frame callback when pausing, as well as Handler tasks. Rapid pause/resume cycles now keep one render loop instead of accumulating loops.
+- Let Android release displayed photo bitmaps after rendering has finished, on all supported Android versions.
+- Keep the outgoing photo until its replacement has finished entering, and prevent overlapping replacement cycles.
+- Bound photo-wall thumbnails by card area and a shared memory estimate that includes outgoing cards and decode/rotation headroom. Keep card geometry independent of thumbnail resolution.
+- Load a higher-resolution image when a wall photo is expanded, then restore its thumbnail when it collapses.
+- Use monotonic time for photo intervals so changing the system clock does not disrupt photo changes.
+- Guard document-tree scanning on Android 4.4 and persist only the granted read access when a folder is selected.
+
 ## v0.1.11 - Focused photo view and Yandex web weather
 
 ### Added

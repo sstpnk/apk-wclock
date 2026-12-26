@@ -1,8 +1,10 @@
 package tech.stpnk.wclock.collage;
 
+import android.annotation.TargetApi;
 import android.content.ContentResolver;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.DocumentsContract;
 
 import java.io.File;
@@ -26,7 +28,7 @@ public final class PhotoScanner {
 
     public List<PhotoItem> scanTree(ContentResolver resolver, Uri treeUri) {
         List<PhotoItem> result = new ArrayList<PhotoItem>();
-        if (resolver == null || treeUri == null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP || resolver == null || treeUri == null) {
             return result;
         }
         try {
@@ -65,6 +67,7 @@ public final class PhotoScanner {
         return name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png") || name.endsWith(".webp");
     }
 
+    @TargetApi(Build.VERSION_CODES.LOLLIPOP)
     private void scanDocumentChildren(ContentResolver resolver, Uri treeUri, Uri documentUri, int depth, List<PhotoItem> result) {
         if (result.size() >= MAX_IMAGES || depth > MAX_SCAN_DEPTH) {
             return;

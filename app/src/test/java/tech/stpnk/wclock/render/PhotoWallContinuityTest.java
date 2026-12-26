@@ -3,6 +3,7 @@ package tech.stpnk.wclock.render;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.view.View;
 import android.widget.ImageView;
@@ -28,11 +29,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Measures what the photo layer actually shows while the wall runs.
- *
- * The photo layer is the only opaque full-screen layer of the app, so a frame without a
- * visible photo card is a full-screen dark flash, and a card whose bitmap was released
- * while the card is still drawn is a white flash.
+ * Checks view and bitmap continuity. PhotoWallPixelTest also checks software-drawn pixels;
+ * hardware texture failures still need verification on a device.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
@@ -45,6 +43,9 @@ public class PhotoWallContinuityTest {
     @Test
     public void wallKeepsShowingPhotosWhileItRuns() throws Exception {
         PhotoImageViewRenderer renderer = renderer(photoFolder(12), 12, 5);
+        tick(renderer);
+        ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(1500L));
+        layoutChildren(renderer);
 
         int framesWithoutPhoto = 0;
         int framesWithWhiteCard = 0;
@@ -103,18 +104,16 @@ public class PhotoWallContinuityTest {
     }
 
     @Test
-    public void aCardIsDetachedBeforeItsBitmapIsReleased() throws Exception {
+    public void retiredCardsDoNotExposeClearedBitmaps() throws Exception {
         PhotoImageViewRenderer renderer = renderer(photoFolder(12), 1, 5);
 
         step(renderer);
         int attachedBefore = renderer.getChildCount();
         assertTrue("A card must be attached before it can be retired", attachedBefore > 0);
 
-        // The wall is at capacity, so the next frame retires the card and releases its bitmap.
+        renderer.markFrameDueForTest();
         step(renderer);
-        step(renderer);
-
-        ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(300L));
+        ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(3000L));
 
         assertEquals("No card may keep a released bitmap attached",
                 0, snapshot(renderer).recycledDrawables);
@@ -141,7 +140,10 @@ public class PhotoWallContinuityTest {
     private void step(PhotoImageViewRenderer renderer) throws Exception {
         renderer.setPhotoSource(currentSource, "");
         renderer.renderFrame();
-        Thread.sleep(120L);
+        for (int attempt = 0; attempt < 200 && renderer.getChildCount() == 0; attempt++) {
+            Thread.sleep(10L);
+            ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(10L));
+        }
         ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(120L));
         layoutChildren(renderer);
     }
@@ -173,13 +175,11 @@ public class PhotoWallContinuityTest {
             Bitmap bitmap = image.getDrawable() instanceof BitmapDrawable
                     ? ((BitmapDrawable) image.getDrawable()).getBitmap()
                     : null;
-            float settledLeft = image.getX() - image.getTranslationX();
-            float settledTop = image.getY() - image.getTranslationY();
-            boolean onScreen = image.getAlpha() > 0.05f
-                    && settledLeft < renderer.getWidth()
-                    && settledLeft + image.getWidth() > 0
-                    && settledTop < renderer.getHeight()
-                    && settledTop + image.getHeight() > 0;
+            RectF bounds = new RectF(0, 0, image.getWidth(), image.getHeight());
+            image.getMatrix().mapRect(bounds);
+            bounds.offset(image.getLeft(), image.getTop());
+            boolean onScreen = image.getVisibility() == View.VISIBLE && image.getAlpha() > 0.05f
+                    && RectF.intersects(bounds, new RectF(0, 0, renderer.getWidth(), renderer.getHeight()));
             if (bitmap != null && bitmap.isRecycled()) {
                 snapshot.recycledDrawables++;
             }

@@ -11,13 +11,9 @@ public final class CollageLayout {
         random.setSeed(index * 1103515245L + 12345L);
         float frameWidth = Math.max(1.0f, bitmapWidth);
         float frameHeight = Math.max(1.0f, bitmapHeight);
-        float maxArea = width * height * 0.25f;
-        float area = frameWidth * frameHeight;
-        if (area > maxArea) {
-            float scale = (float) Math.sqrt(maxArea / area);
-            frameWidth *= scale;
-            frameHeight *= scale;
-        }
+        float scale = photoScale(width, height, bitmapWidth, bitmapHeight);
+        frameWidth *= scale;
+        frameHeight *= scale;
         float minX = -frameWidth * 0.10f;
         float maxX = width - frameWidth * 0.90f;
         float minY = -frameHeight * 0.10f;
@@ -25,6 +21,12 @@ public final class CollageLayout {
         float x = minX + random.nextFloat() * Math.max(1.0f, maxX - minX);
         float y = minY + random.nextFloat() * Math.max(1.0f, maxY - minY);
         return new RectF(x, y, x + frameWidth, y + frameHeight);
+    }
+
+    static float photoScale(int width, int height, int sourceWidth, int sourceHeight) {
+        float maxArea = width * (float) height * 0.25f;
+        float area = Math.max(1, sourceWidth) * (float) Math.max(1, sourceHeight);
+        return area > maxArea ? (float) Math.sqrt(maxArea / area) : 1.0f;
     }
 
     public float rotationForIndex(int index) {

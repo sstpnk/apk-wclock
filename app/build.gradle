@@ -2,14 +2,10 @@ plugins {
     id 'com.android.application'
 }
 
-import java.time.ZoneOffset
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.Properties
 
-def nowUtc = ZonedDateTime.now(ZoneOffset.UTC)
-def buildNumber = nowUtc.format(DateTimeFormatter.ofPattern("yyMMddHHmm")).substring(1)
+def buildNumber = '612260944'
 def releaseSigning = new Properties()
 def releaseSigningFile = rootProject.file("release-signing.properties")
 if (releaseSigningFile.exists()) {
@@ -29,10 +25,11 @@ android {
         applicationId 'tech.stpnk.wclock'
         minSdk 19
         targetSdk 35
-        versionCode 12
-        versionName '0.1.11'
+        versionCode 13
+        versionName '0.1.12'
         testInstrumentationRunner 'android.test.InstrumentationTestRunner'
         buildConfigField 'String', 'BUILD_NUMBER', "\"${buildNumber}\""
+        buildConfigField 'boolean', 'SOFTWARE_PHOTOS', "${project.findProperty('wclockSoftwarePhotos') == 'true'}"
     }
 
     compileOptions {

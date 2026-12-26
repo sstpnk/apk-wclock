@@ -86,6 +86,7 @@ public final class RenderController {
     public void stop() {
         running = false;
         handler.removeCallbacksAndMessages(null);
+        view.removeCallbacks(frame);
     }
 
     public void dispose() {
