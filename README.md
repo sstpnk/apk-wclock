@@ -10,12 +10,14 @@ WClock — Android-приложение для настольных часов, 
 
 ## Текущий релиз
 
-- Последний релиз: `v0.1.11`.
-- APK: [WClock-v0.1.11.apk](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.11/WClock-v0.1.11.apk).
-- AAB: [WClock-v0.1.11.aab](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.11/WClock-v0.1.11.aab).
+- Последний релиз: `v0.1.12`.
+- APK: [WClock-0.1.12.apk](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.12/WClock-0.1.12.apk).
 - Минимальная версия Android: 4.4 KitKat (`minSdk 19`).
-- `versionName`: `0.1.11`.
-- `versionCode`: `12`.
+- `versionName`: `0.1.12`.
+- `versionCode`: `13`.
+- Номер сборки: `612260944`.
+
+Версию и номер сборки меняем только по прямому указанию владельца. Текущие исправления продолжают выходить как `0.1.12`.
 
 ## Зачем нужен WClock
 
@@ -255,12 +257,14 @@ The app can run as a regular fullscreen clock or as an Android Daydream/screensa
 
 ## Current Release
 
-- Latest release: `v0.1.11`.
-- APK: [WClock-v0.1.11.apk](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.11/WClock-v0.1.11.apk).
-- AAB: [WClock-v0.1.11.aab](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.11/WClock-v0.1.11.aab).
+- Latest release: `v0.1.12`.
+- APK: [WClock-0.1.12.apk](https://github.com/sstpnk/apk-wclock/releases/download/v0.1.12/WClock-0.1.12.apk).
 - Minimum Android version: 4.4 KitKat (`minSdk 19`).
-- `versionName`: `0.1.11`.
-- `versionCode`: `12`.
+- `versionName`: `0.1.12`.
+- `versionCode`: `13`.
+- Build number: `612260944`.
+
+Change the version and build number only on the owner's explicit instruction. Ongoing fixes continue to use `0.1.12`.
 
 ## What WClock Is For
 
