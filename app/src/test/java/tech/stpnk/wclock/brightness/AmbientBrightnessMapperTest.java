@@ -24,11 +24,20 @@ public class AmbientBrightnessMapperTest {
     }
 
     @Test
-    public void allowsTwoPercentAsTheLowestBrightness() {
+    public void allowsZeroAsTheLowestBrightness() {
         AmbientBrightnessMapper mapper = new AmbientBrightnessMapper(0.0f, 1.0f);
 
-        assertEquals(0.02f, mapper.minBrightness(), 0.001f);
-        assertEquals(0.02f, mapper.brightnessForLux(0.0f), 0.001f);
+        assertEquals(0.0f, mapper.minBrightness(), 0.001f);
+        assertEquals(0.0f, mapper.brightnessForLux(0.0f), 0.001f);
+    }
+
+    @Test
+    public void allowsZeroForTheEntireAutoRange() {
+        AmbientBrightnessMapper mapper = new AmbientBrightnessMapper(0.0f, 0.0f);
+
+        assertEquals(0.0f, mapper.brightnessForLux(0.0f), 0.001f);
+        assertEquals(0.0f, mapper.brightnessForLux(80.0f), 0.001f);
+        assertEquals(0.0f, mapper.brightnessForLux(1500.0f), 0.001f);
     }
 
     @Test

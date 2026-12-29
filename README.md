@@ -167,6 +167,8 @@ WClock превращает старый или свободный Android-пл�
 
 Значения задаются как доля от системной яркости окна: `0.12` означает очень тусклый экран, `0.85` — яркий дневной режим.
 
+Допустимый диапазон — `0.0–1.0` для автояркости и фиксированных значений день/вечер/ночь. Существующие значения при обновлении сохраняются.
+
 ### Часы и заставка
 
 WClock можно оставить открытым как обычное приложение или выбрать как системную заставку Android Daydream. В режиме заставки используются те же настройки фото, погоды и яркости.
@@ -413,6 +415,8 @@ If there is no sensor or auto-brightness is disabled, WClock uses a schedule:
 - `Night` — minimum brightness for a dark room.
 
 Values are fractions of the Android window brightness: `0.12` means a very dim display, `0.85` means a bright daytime mode.
+
+The supported range is `0.0–1.0` for auto-brightness and fixed day/evening/night values. Existing values are preserved when updating.
 
 ### Clock and Screensaver
 

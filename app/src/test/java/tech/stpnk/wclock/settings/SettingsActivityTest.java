@@ -55,6 +55,8 @@ public class SettingsActivityTest {
         assertTrue(text.contains("Частота обновления погоды"));
         assertTrue(text.contains("Стиль погодных иконок"));
         assertTrue(text.contains("Автояркость использует"));
+        assertTrue(text.contains("Минимальная яркость авто, 0.0-1.0"));
+        assertTrue(text.contains("Фиксированная яркость ночью, 0.0-1.0"));
         assertFalse("Settings text must not contain mojibake fragments", text.contains("Р ") || text.contains("Рџ") || text.contains("СЃ"));
     }
 

@@ -247,11 +247,11 @@ public final class SettingsRepository {
             safe.tomorrowIoApiKey = tomorrowIoApiKey == null ? "" : tomorrowIoApiKey.trim();
             safe.showSeconds = showSeconds;
             safe.burnInMinMinutes = clampInt(burnInMinMinutes, 5, 15);
-            safe.dayBrightness = clampFloat(dayBrightness, 0.05f, 1.0f);
-            safe.eveningBrightness = clampFloat(eveningBrightness, 0.05f, 1.0f);
-            safe.nightBrightness = clampFloat(nightBrightness, 0.02f, 1.0f);
+            safe.dayBrightness = clampFloat(dayBrightness, 0.0f, 1.0f);
+            safe.eveningBrightness = clampFloat(eveningBrightness, 0.0f, 1.0f);
+            safe.nightBrightness = clampFloat(nightBrightness, 0.0f, 1.0f);
             safe.autoBrightnessEnabled = autoBrightnessEnabled;
-            safe.autoBrightnessMin = clampFloat(Math.min(autoBrightnessMin, autoBrightnessMax), 0.02f, 1.0f);
+            safe.autoBrightnessMin = clampFloat(Math.min(autoBrightnessMin, autoBrightnessMax), 0.0f, 1.0f);
             safe.autoBrightnessMax = clampFloat(Math.max(autoBrightnessMin, autoBrightnessMax), safe.autoBrightnessMin, 1.0f);
             safe.clockPanelBackgroundAlpha = clampFloat(clockPanelBackgroundAlpha, 0.0f, 0.85f);
             safe.weatherPanelBackgroundAlpha = clampFloat(weatherPanelBackgroundAlpha, 0.0f, 0.85f);

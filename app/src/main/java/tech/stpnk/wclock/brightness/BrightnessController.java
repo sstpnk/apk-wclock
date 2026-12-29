@@ -11,6 +11,6 @@ public final class BrightnessController {
     }
 
     private float clamp(float value) {
-        return Math.max(0.02f, Math.min(1.0f, value));
+        return Math.max(0.0f, Math.min(1.0f, value));
     }
 }

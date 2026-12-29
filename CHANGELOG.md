@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Allow brightness down to 0.0 for the ambient-light range and manual day/evening/night values, including persistence and applying window brightness. Keep existing defaults and saved nonzero values unchanged.
+- Apply the configured ambient-light brightness range to the system screensaver window as well as the main activity.
 - Size wall thumbnails to the actual card geometry with a small filtering margin; decode above that size and filter down rather than rounding down to a visibly undersized bitmap. Keep the higher-resolution decode for expanded photos.
 - Account separately for the final thumbnail and temporary decode/scale/rotation buffers. Bound the total photo estimate to one third of the Java heap, capped at 16 MiB on Android 4.4 and 32 MiB on newer versions.
 - Reuse one hidden, attached photo-card slot between replacements instead of continuously creating and detaching views. Clear its drawable while hidden and leave displayed bitmap lifetime to Android.

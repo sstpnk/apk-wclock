@@ -161,11 +161,14 @@ public final class WClockDreamService extends DreamService implements SensorEven
         if (event == null || event.sensor == null || event.sensor.getType() != Sensor.TYPE_LIGHT || event.values == null || event.values.length == 0) {
             return;
         }
-        if (!settingsRepository.load().autoBrightnessEnabled) {
+        SettingsRepository.Settings settings = settingsRepository.load();
+        if (!settings.autoBrightnessEnabled) {
             setScreenBright(false);
             return;
         }
         setScreenBright(AmbientBrightnessMapper.dreamScreenBrightForLux(event.values[0]));
+        AmbientBrightnessMapper mapper = new AmbientBrightnessMapper(settings.autoBrightnessMin, settings.autoBrightnessMax);
+        brightnessController.apply(getWindow(), mapper.brightnessForLux(event.values[0]));
     }
 
     @Override
